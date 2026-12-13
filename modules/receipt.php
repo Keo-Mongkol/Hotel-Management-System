@@ -1,14 +1,16 @@
 <?php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Cashier'])) redirect('../dashboard.php');
 
 $message = '';
 $error = '';
 $payments = $pdo->query("SELECT p.*, b.booking_no, c.full_name FROM payments p JOIN bookings b ON p.booking_id = b.id JOIN customers c ON b.customer_id = c.id LEFT JOIN receipts r ON p.id = r.payment_id WHERE r.id IS NULL ORDER BY p.payment_date DESC")->fetchAll();
 $receipts = $pdo->query("SELECT r.*, b.booking_no, c.full_name FROM receipts r JOIN payments p ON r.payment_id = p.id JOIN bookings b ON p.booking_id = b.id JOIN customers c ON b.customer_id = c.id ORDER BY r.printed_at DESC")->fetchAll();
 
-if (isset($_GET['action']) && $_GET['action'] === 'generate' && isset($_GET['payment_id'])) {
-    $payment_id = (int)$_GET['payment_id'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'generate' && isset($_POST['payment_id'])) {
+    verifyCsrf();
+    $payment_id = (int)$_POST['payment_id'];
     
     // Check if receipt already exists for this payment
     $check = $pdo->prepare("SELECT id FROM receipts WHERE payment_id = ?");
@@ -41,6 +43,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate' && isset($_GET['pay
     <title>Receipts</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -68,19 +71,27 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate' && isset($_GET['pay
                                 <thead><tr><th>#</th><th>Payment</th><th>Booking</th><th>Customer</th><th>Amount USD</th><th>Action</th></tr></thead>
                                 <tbody>
                                     <?php if(empty($payments)): ?>
-                                        <tr><td colspan="6" class="text-center">No payments available for receipt generation.<?php endif; ?>
+                                        <tr><td colspan="6" class="text-center">No payments available for receipt generation.</td></tr>
+                                    <?php endif; ?>
                                     <?php foreach($payments as $payment): ?>
                                     <tr>
                                         <td><?php echo $payment['id']; ?></td>
                                         <td><?php echo htmlspecialchars($payment['payment_no']); ?></td>
                                         <td><?php echo htmlspecialchars($payment['booking_no']); ?></td>
-                                        <td><?php echo htmlspecialchars($payment['full_name']); ?></?php ?>
-                                        <td>$<?php echo number_format($payment['amount_usd'], 2); ?></?php ?>
-                                        <td><a href="?action=generate&payment_id=<?php echo $payment['id']; ?>" class="btn btn-sm btn-primary" onclick="return confirm('Generate receipt for this payment?')">Generate</a></?php ?>
+                                        <td><?php echo htmlspecialchars($payment['full_name']); ?></td>
+                                        <td>$<?php echo number_format($payment['amount_usd'], 2); ?></td>
+                                        <td>
+                                            <form method="POST" class="d-inline" onsubmit="return confirm('Generate receipt for this payment?')">
+                                                <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
+                                                <input type="hidden" name="action" value="generate">
+                                                <input type="hidden" name="payment_id" value="<?php echo $payment['id']; ?>">
+                                                <button type="submit" class="btn btn-sm btn-primary">Generate</button>
+                                            </form>
+                                        </td>
                                     </tr>
                                     <?php endforeach; ?>
                                 </tbody>
-                             </div>
+                            </table>
                         </div>
                     </div>
                 </div>
@@ -90,49 +101,56 @@ if (isset($_GET['action']) && $_GET['action'] === 'generate' && isset($_GET['pay
                         <h5 class="card-title">Generated Receipts</h5>
                         <div class="table-responsive">
                             <table class="table table-hover">
-                                <thead><tr><th>#</th><th>Receipt No</th><th>Booking</th><th>Customer</th><th>Printed At</th><th>View</th>?</thead>
+                                <thead><tr><th>#</th><th>Receipt No</th><th>Booking</th><th>Customer</th><th>Printed At</th><th>View</th></tr></thead>
                                 <tbody>
                                     <?php if(empty($receipts)): ?>
-                                        <tr><td colspan="6" class="text-center">No receipts generated yet.?</php ?>
+                                        <tr><td colspan="6" class="text-center">No receipts generated yet.</td></tr>
                                     <?php endif; ?>
                                     <?php foreach($receipts as $receipt): ?>
                                     <tr>
-                                        <td><?php echo $receipt['id']; ?></?php ?>
-                                        <td><?php echo htmlspecialchars($receipt['receipt_no']); ?></?php ?>
-                                        <td><?php echo htmlspecialchars($receipt['booking_no']); ?></?php ?>
-                                        <td><?php echo htmlspecialchars($receipt['full_name']); ?></?php ?>
-                                        <td><?php echo date('d/m/Y H:i', strtotime($receipt['printed_at'])); ?></?php ?>
+                                        <td><?php echo $receipt['id']; ?></td>
+                                        <td><?php echo htmlspecialchars($receipt['receipt_no']); ?></td>
+                                        <td><?php echo htmlspecialchars($receipt['booking_no']); ?></td>
+                                        <td><?php echo htmlspecialchars($receipt['full_name']); ?></td>
+                                        <td><?php echo date('d/m/Y H:i', strtotime($receipt['printed_at'])); ?></td>
                                         <td>
                                             <button class="btn btn-sm btn-info" type="button" data-bs-toggle="modal" data-bs-target="#receiptModal<?php echo $receipt['id']; ?>">
                                                 View
                                             </button>
-                                         </?php ?>
-                                     ?>
-                                    <div class="modal fade" id="receiptModal<?php echo $receipt['id']; ?>" tabindex="-1" aria-hidden="true">
-                                        <div class="modal-dialog modal-lg">
-                                            <div class="modal-content">
-                                                <div class="modal-header">
-                                                    <h5 class="modal-title">Receipt <?php echo htmlspecialchars($receipt['receipt_no']); ?></h5>
-                                                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                                                </div>
-                                                <div class="modal-body">
-                                                    <?php echo $receipt['receipt_html']; ?>
-                                                </div>
-                                                <div class="modal-footer">
-                                                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    </div>
+                                        </td>
+                                    </tr>
                                     <?php endforeach; ?>
                                 </tbody>
-                             </div>
+                            </table>
                         </div>
                     </div>
                 </div>
+
+                <?php foreach($receipts as $receipt): ?>
+                <div class="modal fade" id="receiptModal<?php echo $receipt['id']; ?>" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog modal-lg">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title">Receipt <?php echo htmlspecialchars($receipt['receipt_no']); ?></h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body" id="receiptBody<?php echo $receipt['id']; ?>">
+                                <?php echo $receipt['receipt_html']; ?>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-primary" onclick="printReceipt('receiptBody<?php echo $receipt['id']; ?>')">
+                                    <i class="fas fa-print"></i> Print
+                                </button>
+                                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <?php endforeach; ?>
             </main>
         </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../js/script.js"></script>
 </body>
-</html>
+</html> 

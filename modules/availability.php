@@ -1,6 +1,7 @@
 <?php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Receptionist'])) redirect('../dashboard.php');
 
 $available_rooms = [];
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
@@ -11,11 +12,11 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         SELECT r.*, rt.type_name, rt.price_usd, rt.price_khr 
         FROM rooms r 
         JOIN room_types rt ON r.room_type_id = rt.id 
-        WHERE r.status = 'available' 
+        WHERE r.status != 'maintenance' 
         AND r.id NOT IN (
             SELECT room_id FROM bookings 
-            WHERE (check_in_date <= ? AND check_out_date >= ?)
-            AND status IN ('confirmed', 'checked_in')
+            WHERE check_in_date < ? AND check_out_date > ?
+            AND status IN ('pending', 'confirmed', 'checked_in')
         )
     ");
     $stmt->execute([$check_out, $check_in]);
@@ -30,6 +31,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     <title>Check Availability</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -78,8 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                                 <tbody>
                                     <?php foreach($available_rooms as $room): ?>
                                     <tr>
-                                        <td><?php echo $room['room_number']; ?></td>
-                                        <td><?php echo $room['type_name']; ?></td>
+                                        <td><?php echo htmlspecialchars($room['room_number']); ?></td>
+                                        <td><?php echo htmlspecialchars($room['type_name']); ?></td>
                                         <td>$<?php echo number_format($room['price_usd'], 2); ?></td>
                                         <td><?php echo number_format($room['price_khr']); ?> KHR</td>
                                         <td>

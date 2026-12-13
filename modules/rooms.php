@@ -1,6 +1,6 @@
 <?php
 require_once '../config/database.php';
-if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+if (!isLoggedIn() || !isManager()) redirect('../dashboard.php');
 
 $editing = false;
 $room = ['id' => '', 'room_number' => '', 'room_type_id' => '', 'floor' => '', 'status' => 'available', 'notes' => ''];
@@ -8,12 +8,17 @@ $room = ['id' => '', 'room_number' => '', 'room_type_id' => '', 'floor' => '', '
 $stmt = $pdo->query("SELECT * FROM room_types ORDER BY type_name");
 $room_types = $stmt->fetchAll();
 
-if (isset($_GET['action']) && $_GET['action'] === 'delete' && isset($_GET['id'])) {
-    $id = (int)$_GET['id'];
-    $stmt = $pdo->prepare("DELETE FROM rooms WHERE id = ?");
-    $stmt->execute([$id]);
-    logActivity($_SESSION['user_id'], 'Delete Room', "Deleted room ID: $id");
-    redirect('rooms.php?msg=deleted');
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete' && isset($_POST['id'])) {
+    verifyCsrf();
+    $id = (int)$_POST['id'];
+    try {
+        $stmt = $pdo->prepare("DELETE FROM rooms WHERE id = ?");
+        $stmt->execute([$id]);
+        logActivity($_SESSION['user_id'], 'Delete Room', "Deleted room ID: $id");
+        redirect('rooms.php?msg=deleted');
+    } catch (PDOException $e) {
+        redirect('rooms.php?msg=delete_error');
+    }
 }
 
 if (isset($_GET['action']) && $_GET['action'] === 'edit' && isset($_GET['id'])) {
@@ -28,6 +33,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'edit' && isset($_GET['id'])) 
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_room'])) {
+    verifyCsrf();
     $id = !empty($_POST['id']) ? (int)$_POST['id'] : null;
     $room_number = $_POST['room_number'] ?? '';
     $room_type_id = $_POST['room_type_id'] ?? '';
@@ -59,6 +65,7 @@ $rooms = $stmt->fetchAll();
     <title>Manage Rooms</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -71,11 +78,12 @@ $rooms = $stmt->fetchAll();
                 </div>
 
                 <?php if(isset($_GET['msg'])): ?>
-                    <div class="alert alert-success alert-dismissible fade show">
-                        <?php
-                        $messages = ['added'=>'Room added successfully.', 'updated'=>'Room updated successfully.', 'deleted'=>'Room deleted successfully.'];
-                        echo $messages[$_GET['msg']] ?? 'Action completed.';
-                        ?>
+                    <?php
+                    $isError = $_GET['msg'] === 'delete_error';
+                    $messages = ['added'=>'Room added successfully.', 'updated'=>'Room updated successfully.', 'deleted'=>'Room deleted successfully.', 'delete_error'=>'Cannot delete room with existing bookings.'];
+                    ?>
+                    <div class="alert alert-<?php echo $isError ? 'danger' : 'success'; ?> alert-dismissible fade show">
+                        <?php echo $messages[$_GET['msg']] ?? 'Action completed.'; ?>
                         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                     </div>
                 <?php endif; ?>
@@ -83,6 +91,7 @@ $rooms = $stmt->fetchAll();
                 <div class="card mb-4">
                     <div class="card-body">
                         <form method="POST" class="row g-3">
+                            <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
                             <input type="hidden" name="id" value="<?php echo htmlspecialchars($room['id']); ?>">
                             <div class="col-md-3">
                                 <label class="form-label">Room Number</label>
@@ -141,17 +150,26 @@ $rooms = $stmt->fetchAll();
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    <?php foreach($rooms as $row): ?>
+                                    <?php
+                                    $roomBadges = ['available' => 'success', 'reserved' => 'warning', 'occupied' => 'info', 'maintenance' => 'danger'];
+                                    foreach($rooms as $row):
+                                        $rBadge = $roomBadges[$row['status']] ?? 'secondary';
+                                    ?>
                                     <tr>
                                         <td><?php echo $row['id']; ?></td>
-                                        <td><?php echo htmlspecialchars($row['room_number']); ?></td>
+                                        <td class="fw-semibold"><?php echo htmlspecialchars($row['room_number']); ?></td>
                                         <td><?php echo htmlspecialchars($row['type_name']); ?></td>
                                         <td><?php echo htmlspecialchars($row['floor']); ?></td>
-                                        <td><?php echo ucfirst($row['status']); ?></td>
+                                        <td><span class="badge bg-<?php echo $rBadge; ?>"><?php echo htmlspecialchars(ucfirst($row['status'])); ?></span></td>
                                         <td><?php echo htmlspecialchars($row['notes']); ?></td>
                                         <td>
-                                            <a href="?action=edit&id=<?php echo $row['id']; ?>" class="btn btn-sm btn-info"><i class="fas fa-edit"></i></a>
-                                            <a href="?action=delete&id=<?php echo $row['id']; ?>" class="btn btn-sm btn-danger" onclick="return confirm('Delete this room?');"><i class="fas fa-trash"></i></a>
+                                            <a href="?action=edit&id=<?php echo $row['id']; ?>" class="btn btn-sm btn-info" aria-label="Edit room <?php echo htmlspecialchars($row['room_number']); ?>" title="Edit"><i class="fas fa-edit" aria-hidden="true"></i></a>
+                                            <form method="POST" class="d-inline" onsubmit="return confirm('Delete this room?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
+                                                <input type="hidden" name="action" value="delete">
+                                                <input type="hidden" name="id" value="<?php echo $row['id']; ?>">
+                                                <button type="submit" class="btn btn-sm btn-danger" aria-label="Delete room <?php echo htmlspecialchars($row['room_number']); ?>" title="Delete"><i class="fas fa-trash" aria-hidden="true"></i></button>
+                                            </form>
                                         </td>
                                     </tr>
                                     <?php endforeach; ?>

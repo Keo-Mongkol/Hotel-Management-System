@@ -1,13 +1,16 @@
 <?php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Cashier'])) redirect('../dashboard.php');
 
 $error = '';
+$selected_booking_id = (int)($_GET['booking_id'] ?? 0);
 $exchangeRate = getExchangeRate();
 $payments = $pdo->query("SELECT p.*, b.booking_no, c.full_name FROM payments p JOIN bookings b ON p.booking_id = b.id JOIN customers c ON b.customer_id = c.id ORDER BY p.payment_date DESC")->fetchAll();
 $bookings = $pdo->query("SELECT b.*, c.full_name FROM bookings b JOIN customers c ON b.customer_id = c.id LEFT JOIN payments p ON b.id = p.booking_id WHERE p.id IS NULL AND b.status IN ('confirmed','checked_in','checked_out') ORDER BY b.booking_date DESC")->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
+    verifyCsrf();
     $booking_id = (int)($_POST['booking_id'] ?? 0);
     $payment_method = $_POST['payment_method'] ?? '';
     $currency = $_POST['currency'] ?? 'USD';
@@ -17,8 +20,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
     $transaction_id = 'TXN' . date('ymd') . rand(100, 999);
     $reference_no = 'REF' . date('ymd') . rand(100, 999);
 
-    if (!$booking_id || !$payment_method || !$amount) {
-        $error = 'Please select a booking, method, currency, and amount.';
+    if (!$booking_id || !$payment_method || $amount <= 0) {
+        $error = 'Please select a booking, method, currency, and a valid amount greater than 0.';
     } else {
         $stmt = $pdo->prepare("SELECT * FROM bookings WHERE id = ?");
         $stmt->execute([$booking_id]);
@@ -45,6 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
     <title>Make Payment</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -67,12 +71,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
                 <div class="card mb-4">
                     <div class="card-body">
                         <form method="POST" class="row g-3">
+                            <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
                             <div class="col-md-6">
                                 <label class="form-label">Booking</label>
-                                <select name="booking_id" class="form-select" required>
+                                <select name="booking_id" id="bookingSelect" class="form-select" required>
                                     <option value="">Select booking</option>
                                     <?php foreach($bookings as $booking): ?>
-                                    <option value="<?php echo $booking['id']; ?>"><?php echo htmlspecialchars($booking['booking_no'] . ' - ' . $booking['full_name']); ?></option>
+                                    <option value="<?php echo $booking['id']; ?>" data-usd="<?php echo $booking['total_amount_usd']; ?>" data-khr="<?php echo $booking['total_amount_khr']; ?>" <?php echo $booking['id'] == $selected_booking_id ? 'selected' : ''; ?>>
+                                        <?php echo htmlspecialchars($booking['booking_no'] . ' - ' . $booking['full_name'] . ' ($' . number_format($booking['total_amount_usd'], 2) . ')'); ?>
+                                    </option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
@@ -87,14 +94,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label">Currency</label>
-                                <select name="currency" class="form-select">
+                                <select name="currency" id="currencySelect" class="form-select">
                                     <option value="USD">USD</option>
                                     <option value="KHR">KHR</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label">Amount</label>
-                                <input type="number" step="0.01" name="amount" class="form-control" required>
+                                <input type="number" step="0.01" min="0.01" name="amount" id="amountInput" class="form-control" required>
                             </div>
                             <div class="col-md-3">
                                 <label class="form-label">Transaction ID</label>
@@ -127,20 +134,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
                                 </thead>
                                 <tbody>
                                     <?php if(empty($payments)): ?>
-                                        <tr><td colspan="10" class="text-center">No payments recorded.</php ?></td></tr>
+                                        <tr><td colspan="10" class="text-center">No payments recorded.</td></tr>
                                     <?php endif; ?>
                                     <?php foreach($payments as $payment): ?>
                                     <tr>
                                         <td><?php echo $payment['id']; ?></td>
-                                        <td><?php echo htmlspecialchars($payment['payment_no']); ?></php ?>
-                                        <td><?php echo htmlspecialchars($payment['booking_no']); ?></php ?>
-                                        <td><?php echo htmlspecialchars($payment['full_name']); ?></php ?>
-                                        <td>$<?php echo number_format($payment['amount_usd'], 2); ?></php ?>
-                                        <td><?php echo number_format($payment['amount_khr']); ?> KHR</php ?>
-                                        <td><?php echo htmlspecialchars($payment['payment_method']); ?></php ?>
-                                        <td><small><?php echo htmlspecialchars($payment['transaction_id']); ?></small></php ?>
-                                        <td><small><?php echo htmlspecialchars($payment['reference_no']); ?></small></php ?>
-                                        <td><?php echo date('d/m/Y', strtotime($payment['payment_date'])); ?></php ?>
+                                        <td><?php echo htmlspecialchars($payment['payment_no']); ?></td>
+                                        <td><?php echo htmlspecialchars($payment['booking_no']); ?></td>
+                                        <td><?php echo htmlspecialchars($payment['full_name']); ?></td>
+                                        <td>$<?php echo number_format($payment['amount_usd'], 2); ?></td>
+                                        <td><?php echo number_format($payment['amount_khr']); ?> KHR</td>
+                                        <td><?php echo htmlspecialchars($payment['payment_method']); ?></td>
+                                        <td><small><?php echo htmlspecialchars($payment['transaction_id']); ?></small></td>
+                                        <td><small><?php echo htmlspecialchars($payment['reference_no']); ?></small></td>
+                                        <td><?php echo date('d/m/Y', strtotime($payment['payment_date'])); ?></td>
                                     </tr>
                                     <?php endforeach; ?>
                                 </tbody>
@@ -152,5 +159,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_payment'])) {
         </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        function syncAmount() {
+            const opt = document.getElementById('bookingSelect').selectedOptions[0];
+            if (!opt || !opt.value) return;
+            const cur = document.getElementById('currencySelect').value;
+            document.getElementById('amountInput').value = cur === 'KHR' ? opt.dataset.khr : opt.dataset.usd;
+        }
+        document.getElementById('bookingSelect').addEventListener('change', syncAmount);
+        document.getElementById('currencySelect').addEventListener('change', syncAmount);
+        syncAmount();
+    </script>
 </body>
 </html>

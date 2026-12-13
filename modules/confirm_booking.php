@@ -2,6 +2,7 @@
 // modules/confirm_booking.php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Receptionist'])) redirect('../dashboard.php');
 
 if (isset($_GET['id'])) {
     $id = (int)$_GET['id'];
@@ -17,7 +18,8 @@ if (isset($_GET['id'])) {
     $stmt->execute([$id]);
     $booking = $stmt->fetch();
     
-    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if ($_SERVER['REQUEST_METHOD'] === 'POST' && $booking) {
+        verifyCsrf();
         if (isset($_POST['confirm'])) {
             // Confirm booking
             $stmt = $pdo->prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?");
@@ -27,9 +29,12 @@ if (isset($_GET['id'])) {
             logActivity($_SESSION['user_id'], 'Confirm Booking', "Confirmed booking ID: $id");
             redirect('checkin.php?msg=confirmed');
         } elseif (isset($_POST['cancel'])) {
-            // Cancel booking
-            $stmt = $pdo->prepare("UPDATE bookings SET status = 'cancelled' WHERE id = ?");
-            $stmt->execute([$id]);
+            // Cancel booking and release room
+            $stmt = $pdo->prepare("UPDATE bookings SET status = 'cancelled', cancelled_by = ? WHERE id = ?");
+            $stmt->execute([$_SESSION['user_id'], $id]);
+            $stmt = $pdo->prepare("UPDATE rooms SET status = 'available' WHERE id = ?");
+            $stmt->execute([$booking['room_id']]);
+            logActivity($_SESSION['user_id'], 'Cancel Booking', "Cancelled booking ID: $id");
             redirect('checkin.php?msg=cancelled');
         }
     }
@@ -42,6 +47,7 @@ if (isset($_GET['id'])) {
         <title>Confirm Website Booking</title>
         <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+        <link href="../css/style.css?v=1797153006" rel="stylesheet">
     </head>
     <body>
         <?php include '../includes/header.php'; ?>
@@ -54,8 +60,8 @@ if (isset($_GET['id'])) {
                     </div>
                     
                     <div class="card">
-                        <div class="card-header bg-warning">
-                            <h5><i class="fas fa-globe"></i> Website Booking</h5>
+                        <div class="card-header">
+                            <h5><i class="fas fa-globe me-2" style="color: var(--brand-gold);" aria-hidden="true"></i>Website Booking Confirmation</h5>
                         </div>
                         <div class="card-body">
                             <?php if($booking): ?>
@@ -91,6 +97,7 @@ if (isset($_GET['id'])) {
                                 </table>
                                 
                                 <form method="POST" class="mt-3">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
                                     <div class="d-flex gap-2">
                                         <button type="submit" name="confirm" class="btn btn-success" onclick="return confirm('Confirm this booking?')">
                                             <i class="fas fa-check"></i> Confirm Booking

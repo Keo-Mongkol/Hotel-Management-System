@@ -57,7 +57,21 @@ function generateUniqueCode($prefix, $table, $column) {
 function logActivity($user_id, $action, $description) {
     global $pdo;
     $stmt = $pdo->prepare("INSERT INTO activity_logs (user_id, action, description, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)");
-    $stmt->execute([$user_id, $action, $description, $_SERVER['REMOTE_ADDR'], $_SERVER['HTTP_USER_AGENT']]);
+    $stmt->execute([$user_id, $action, $description, $_SERVER['REMOTE_ADDR'] ?? '', $_SERVER['HTTP_USER_AGENT'] ?? '']);
+}
+
+function csrfToken() {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf_token'];
+}
+
+function verifyCsrf() {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST' || !hash_equals(csrfToken(), $_POST['csrf_token'] ?? '')) {
+        http_response_code(403);
+        die('Invalid request.');
+    }
 }
 
 function getExchangeRate() {

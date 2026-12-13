@@ -9,10 +9,10 @@ $stmt = $pdo->prepare("SELECT COUNT(*) AS total_bookings, SUM(status='checked_in
 $stmt->execute([$selectedDate]);
 $summary = $stmt->fetch();
 if ($summary) {
-    $report['total_bookings'] = $summary['total_bookings'];
-    $report['total_checked_in'] = $summary['total_checked_in'];
-    $report['total_checked_out'] = $summary['total_checked_out'];
-    $report['total_cancelled'] = $summary['total_cancelled'];
+    $report['total_bookings'] = (int)($summary['total_bookings'] ?? 0);
+    $report['total_checked_in'] = (int)($summary['total_checked_in'] ?? 0);
+    $report['total_checked_out'] = (int)($summary['total_checked_out'] ?? 0);
+    $report['total_cancelled'] = (int)($summary['total_cancelled'] ?? 0);
 }
 
 $stmt = $pdo->prepare("SELECT SUM(amount_usd) AS total_revenue_usd, SUM(amount_khr) AS total_revenue_khr FROM payments WHERE DATE(payment_date) = ?");
@@ -33,6 +33,7 @@ $report['occupancy_rate'] = $totalRooms ? round(($occupiedRooms / $totalRooms) *
     <title>Daily Report</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -58,57 +59,42 @@ $report['occupancy_rate'] = $totalRooms ? round(($occupiedRooms / $totalRooms) *
                     </div>
                 </div>
 
-                <div class="row">
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-primary">
-                            <div class="card-body">
-                                <h5>Total Bookings</h5>
-                                <h3><?php echo $report['total_bookings']; ?></h3>
-                            </div>
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <div class="stat-card">
+                            <div class="stat-label">Total Bookings</div>
+                            <div class="stat-value"><?php echo $report['total_bookings']; ?></div>
                         </div>
                     </div>
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-success">
-                            <div class="card-body">
-                                <h5>Checked In</h5>
-                                <h3><?php echo $report['total_checked_in']; ?></h3>
-                            </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-success">
+                            <div class="stat-label">Checked In</div>
+                            <div class="stat-value"><?php echo $report['total_checked_in']; ?></div>
                         </div>
                     </div>
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-warning">
-                            <div class="card-body">
-                                <h5>Checked Out</h5>
-                                <h3><?php echo $report['total_checked_out']; ?></h3>
-                            </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-warning">
+                            <div class="stat-label">Checked Out</div>
+                            <div class="stat-value"><?php echo $report['total_checked_out']; ?></div>
                         </div>
                     </div>
-                </div>
-
-                <div class="row">
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-danger">
-                            <div class="card-body">
-                                <h5>Cancelled</h5>
-                                <h3><?php echo $report['total_cancelled']; ?></h3>
-                            </div>
+                    <div class="col-md-4">
+                        <div class="stat-card">
+                            <div class="stat-label">Cancelled</div>
+                            <div class="stat-value"><?php echo $report['total_cancelled']; ?></div>
                         </div>
                     </div>
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-info">
-                            <div class="card-body">
-                                <h5>Occupancy Rate</h5>
-                                <h3><?php echo $report['occupancy_rate']; ?>%</h3>
-                            </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-info">
+                            <div class="stat-label">Occupancy Rate</div>
+                            <div class="stat-value"><?php echo $report['occupancy_rate']; ?>%</div>
                         </div>
                     </div>
-                    <div class="col-md-4 mb-3">
-                        <div class="card text-white bg-secondary">
-                            <div class="card-body">
-                                <h5>Revenue USD</h5>
-                                <h3>$<?php echo number_format($report['total_revenue_usd'], 2); ?></h3>
-                                <p class="mb-0">KHR <?php echo number_format($report['total_revenue_khr']); ?></p>
-                            </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-success">
+                            <div class="stat-label">Revenue</div>
+                            <div class="stat-value">$<?php echo number_format($report['total_revenue_usd'], 2); ?></div>
+                            <small class="text-secondary">KHR <?php echo number_format($report['total_revenue_khr']); ?></small>
                         </div>
                     </div>
                 </div>

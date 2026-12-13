@@ -1,9 +1,11 @@
 <?php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Receptionist'])) redirect('../dashboard.php');
 
-if (isset($_GET['action']) && $_GET['action'] === 'checkout' && isset($_GET['id'])) {
-    $id = (int)$_GET['id'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'checkout' && isset($_POST['id'])) {
+    verifyCsrf();
+    $id = (int)$_POST['id'];
     $stmt = $pdo->prepare("SELECT * FROM bookings WHERE id = ?");
     $stmt->execute([$id]);
     $booking = $stmt->fetch();
@@ -17,7 +19,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'checkout' && isset($_GET['id'
     }
 }
 
-$stmt = $pdo->query("SELECT b.*, c.full_name, r.room_number FROM bookings b JOIN customers c ON b.customer_id = c.id JOIN rooms r ON b.room_id = r.id WHERE b.status = 'checked_in' ORDER BY b.check_out_date ASC");
+$stmt = $pdo->query("SELECT b.*, c.full_name, r.room_number, p.id AS payment_id FROM bookings b JOIN customers c ON b.customer_id = c.id JOIN rooms r ON b.room_id = r.id LEFT JOIN payments p ON p.booking_id = b.id AND p.status = 'completed' WHERE b.status = 'checked_in' ORDER BY b.check_out_date ASC");
 $bookings = $stmt->fetchAll();
 ?>
 <!DOCTYPE html>
@@ -28,6 +30,7 @@ $bookings = $stmt->fetchAll();
     <title>Check Out</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -48,13 +51,13 @@ $bookings = $stmt->fetchAll();
                         <div class="table-responsive">
                             <table class="table table-hover">
                                 <thead>
-                                    <tr><th>#</th><th>Booking</th><th>Customer</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Action</th></tr>
+                                    <tr><th>#</th><th>Booking</th><th>Customer</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Payment</th><th>Action</th></tr>
                                 </thead>
                                 <tbody>
                                     <?php if(empty($bookings)): ?>
-                                        <tr><td colspan="7" class="text-center">No guests currently checked in.</td></tr>
+                                        <tr><td colspan="8" class="text-center">No guests currently checked in.</td></tr>
                                     <?php endif; ?>
-                                    <?php foreach($bookings as $booking): ?>
+                                    <?php foreach($bookings as $booking): $paid = !empty($booking['payment_id']); ?>
                                     <tr>
                                         <td><?php echo $booking['id']; ?></td>
                                         <td><?php echo htmlspecialchars($booking['booking_no']); ?></td>
@@ -62,7 +65,18 @@ $bookings = $stmt->fetchAll();
                                         <td><?php echo htmlspecialchars($booking['room_number']); ?></td>
                                         <td><?php echo htmlspecialchars($booking['check_in_date']); ?></td>
                                         <td><?php echo htmlspecialchars($booking['check_out_date']); ?></td>
-                                        <td><a href="?action=checkout&id=<?php echo $booking['id']; ?>" class="btn btn-sm btn-warning" onclick="return confirm('Confirm check-out?');"><i class="fas fa-sign-out-alt"></i> Check Out</a></td>
+                                        <td><span class="badge bg-<?php echo $paid ? 'success' : 'danger'; ?>"><?php echo $paid ? 'Paid' : 'Unpaid'; ?></span></td>
+                                        <td>
+                                            <?php if(!$paid && hasAnyRole(['Admin', 'Manager', 'Cashier'])): ?>
+                                                <a href="payment.php?booking_id=<?php echo $booking['id']; ?>" class="btn btn-sm btn-primary me-1"><i class="fas fa-credit-card"></i> Pay</a>
+                                            <?php endif; ?>
+                                            <form method="POST" class="d-inline" onsubmit="return confirm('<?php echo $paid ? 'Confirm check-out?' : 'This booking is UNPAID. Check out anyway?'; ?>');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
+                                                <input type="hidden" name="action" value="checkout">
+                                                <input type="hidden" name="id" value="<?php echo $booking['id']; ?>">
+                                                <button type="submit" class="btn btn-sm btn-warning"><i class="fas fa-sign-out-alt"></i> Check Out</button>
+                                            </form>
+                                        </td>
                                     </tr>
                                     <?php endforeach; ?>
                                 </tbody>

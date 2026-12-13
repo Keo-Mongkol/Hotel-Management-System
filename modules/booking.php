@@ -1,12 +1,29 @@
 <?php
 require_once '../config/database.php';
 if (!isLoggedIn()) redirect('../login.php');
+if (!hasAnyRole(['Admin', 'Manager', 'Receptionist'])) redirect('../dashboard.php');
 
 $error = '';
+$selected_room_id = (int)($_GET['room_id'] ?? 0);
 $customers = $pdo->query("SELECT * FROM customers ORDER BY full_name")->fetchAll();
-$available_rooms = $pdo->query("SELECT r.*, rt.type_name, rt.price_usd, rt.price_khr FROM rooms r JOIN room_types rt ON r.room_type_id = rt.id WHERE r.status = 'available' ORDER BY r.room_number")->fetchAll();
+$available_rooms = $pdo->query("SELECT r.*, rt.type_name, rt.price_usd, rt.price_khr FROM rooms r JOIN room_types rt ON r.room_type_id = rt.id WHERE r.status != 'maintenance' ORDER BY r.room_number")->fetchAll();
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'cancel' && isset($_POST['id'])) {
+    verifyCsrf();
+    $id = (int)$_POST['id'];
+    $stmt = $pdo->prepare("SELECT * FROM bookings WHERE id = ? AND status IN ('pending', 'confirmed')");
+    $stmt->execute([$id]);
+    $booking = $stmt->fetch();
+    if ($booking) {
+        $pdo->prepare("UPDATE bookings SET status = 'cancelled', cancelled_by = ? WHERE id = ?")->execute([$_SESSION['user_id'], $id]);
+        $pdo->prepare("UPDATE rooms SET status = 'available' WHERE id = ? AND status = 'reserved'")->execute([$booking['room_id']]);
+        logActivity($_SESSION['user_id'], 'Cancel Booking', "Cancelled booking ID: $id");
+        redirect('booking.php?msg=cancelled');
+    }
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_booking'])) {
+    verifyCsrf();
     $customer_id = (int)($_POST['customer_id'] ?? 0);
     $room_id = (int)($_POST['room_id'] ?? 0);
     $check_in = $_POST['check_in'] ?? '';
@@ -19,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_booking'])) {
     } elseif ($check_in >= $check_out) {
         $error = 'Check-out date must be after check-in date.';
     } else {
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM bookings WHERE room_id = ? AND (check_in_date <= ? AND check_out_date >= ?) AND status IN ('confirmed', 'checked_in')");
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM bookings WHERE room_id = ? AND check_in_date < ? AND check_out_date > ? AND status IN ('pending', 'confirmed', 'checked_in')");
         $stmt->execute([$room_id, $check_out, $check_in]);
         if ($stmt->fetchColumn() > 0) {
             $error = 'Selected room is not available for those dates.';
@@ -36,8 +53,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_booking'])) {
                 $bookingNo = generateUniqueCode('BOOK', 'bookings', 'booking_no');
                 $insert = $pdo->prepare("INSERT INTO bookings (booking_no, customer_id, room_id, user_id, check_in_date, check_out_date, adults, children, total_nights, room_price_usd, room_price_khr, total_amount_usd, total_amount_khr, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')");
                 $insert->execute([$bookingNo, $customer_id, $room_id, $_SESSION['user_id'], $check_in, $check_out, $adults, $children, $nightCount, $room['price_usd'], $room['price_khr'], $totalAmountUsd, $totalAmountKhr]);
-                $updateRoom = $pdo->prepare("UPDATE rooms SET status = 'reserved' WHERE id = ?");
-                $updateRoom->execute([$room_id]);
+                if ($check_in <= date('Y-m-d')) {
+                    $updateRoom = $pdo->prepare("UPDATE rooms SET status = 'reserved' WHERE id = ?");
+                    $updateRoom->execute([$room_id]);
+                }
                 logActivity($_SESSION['user_id'], 'Create Booking', "Created booking $bookingNo for customer ID $customer_id");
                 redirect('booking.php?msg=added');
             }
@@ -55,6 +74,7 @@ $bookings = $pdo->query("SELECT b.*, c.full_name, r.room_number, rt.type_name FR
     <title>Book Room</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link href="../css/style.css?v=1797153006" rel="stylesheet">
 </head>
 <body>
     <?php include '../includes/header.php'; ?>
@@ -68,7 +88,7 @@ $bookings = $pdo->query("SELECT b.*, c.full_name, r.room_number, rt.type_name FR
 
                 <?php if(isset($_GET['msg'])): ?>
                     <div class="alert alert-success alert-dismissible fade show">
-                        Booking created successfully.
+                        <?php echo $_GET['msg'] === 'cancelled' ? 'Booking cancelled.' : 'Booking created successfully.'; ?>
                         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                     </div>
                 <?php endif; ?>
@@ -80,6 +100,7 @@ $bookings = $pdo->query("SELECT b.*, c.full_name, r.room_number, rt.type_name FR
                 <div class="card mb-4">
                     <div class="card-body">
                         <form method="POST" class="row g-3">
+                            <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
                             <div class="col-md-4">
                                 <label class="form-label">Customer</label>
                                 <select name="customer_id" class="form-select" required>
@@ -94,7 +115,7 @@ $bookings = $pdo->query("SELECT b.*, c.full_name, r.room_number, rt.type_name FR
                                 <select name="room_id" class="form-select" required>
                                     <option value="">Select available room</option>
                                     <?php foreach($available_rooms as $room): ?>
-                                        <option value="<?php echo $room['id']; ?>"><?php echo htmlspecialchars($room['room_number'] . ' - ' . $room['type_name'] . ' ($' . number_format($room['price_usd'],2) . ')'); ?></option>
+                                        <option value="<?php echo $room['id']; ?>" <?php echo $room['id'] == $selected_room_id ? 'selected' : ''; ?>><?php echo htmlspecialchars($room['room_number'] . ' - ' . $room['type_name'] . ' ($' . number_format($room['price_usd'],2) . ')'); ?></option>
                                     <?php endforeach; ?>
                                 </select>
                             </div>
@@ -127,18 +148,32 @@ $bookings = $pdo->query("SELECT b.*, c.full_name, r.room_number, rt.type_name FR
                         <div class="table-responsive">
                             <table class="table table-hover">
                                 <thead>
-                                    <tr><th>#</th><th>Booking No</th><th>Customer</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th></tr>
+                                    <tr><th>#</th><th>Booking No</th><th>Customer</th><th>Room</th><th>Check-in</th><th>Check-out</th><th>Status</th><th>Action</th></tr>
                                 </thead>
                                 <tbody>
-                                    <?php foreach($bookings as $booking): ?>
+                                    <?php
+                                    $statusBadges = ['confirmed' => 'success', 'pending' => 'warning', 'checked_in' => 'info', 'checked_out' => 'secondary', 'cancelled' => 'danger'];
+                                    foreach($bookings as $booking):
+                                        $badge = $statusBadges[$booking['status']] ?? 'secondary';
+                                    ?>
                                     <tr>
                                         <td><?php echo $booking['id']; ?></td>
-                                        <td><?php echo htmlspecialchars($booking['booking_no']); ?></td>
+                                        <td class="fw-semibold"><?php echo htmlspecialchars($booking['booking_no']); ?></td>
                                         <td><?php echo htmlspecialchars($booking['full_name']); ?></td>
                                         <td><?php echo htmlspecialchars($booking['room_number'] . ' (' . $booking['type_name'] . ')'); ?></td>
                                         <td><?php echo htmlspecialchars($booking['check_in_date']); ?></td>
                                         <td><?php echo htmlspecialchars($booking['check_out_date']); ?></td>
-                                        <td><?php echo ucfirst($booking['status']); ?></td>
+                                        <td><span class="badge bg-<?php echo $badge; ?>"><?php echo htmlspecialchars(ucfirst(str_replace('_', ' ', $booking['status']))); ?></span></td>
+                                        <td>
+                                            <?php if(in_array($booking['status'], ['pending', 'confirmed'], true)): ?>
+                                                <form method="POST" class="d-inline" onsubmit="return confirm('Cancel this booking?')">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo csrfToken(); ?>">
+                                                    <input type="hidden" name="action" value="cancel">
+                                                    <input type="hidden" name="id" value="<?php echo $booking['id']; ?>">
+                                                    <button type="submit" class="btn btn-sm btn-danger">Cancel</button>
+                                                </form>
+                                            <?php endif; ?>
+                                        </td>
                                     </tr>
                                     <?php endforeach; ?>
                                 </tbody>

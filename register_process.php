@@ -12,8 +12,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     $confirm_password = $_POST['confirm_password'] ?? '';
     
     // Validation
+    $allowed_roles = ['Receptionist', 'Cashier', 'Manager', 'Admin'];
     if (empty($full_name) || empty($username) || empty($email) || empty($role) || empty($password)) {
         redirect('register.php?error=required');
+    }
+
+    if (!in_array($role, $allowed_roles, true)) {
+        redirect('register.php?error=general');
     }
     
     if ($password !== $confirm_password) {
@@ -41,8 +46,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     // Hash password
     $hashed_password = password_hash($password, PASSWORD_DEFAULT);
     
-    // Determine status (Admin/Manager need approval, others active)
-    $status = ($role == 'Admin' || $role == 'Manager') ? 'pending' : 'active';
+    // All self-registrations require admin approval; admin-created users are active immediately
+    $status = isAdmin() ? 'active' : 'pending';
     $created_by = isset($_SESSION['user_id']) ? $_SESSION['user_id'] : null;
     
     // Insert user
@@ -52,24 +57,14 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
     ");
     
     if ($stmt->execute([$username, $hashed_password, $full_name, $email, $phone, $address, $role, $status, $created_by])) {
-        // Log activity if registered by existing user
         if ($created_by) {
             logActivity($created_by, 'User Registration', "Registered new user: $username ($role)");
         }
         
-        if ($status == 'pending') {
-            // Redirect with pending message
+        if ($status === 'pending') {
             redirect('login.php?msg=pending');
         } else {
-            // Auto login for active users
-            $user_id = $pdo->lastInsertId();
-            $_SESSION['user_id'] = $user_id;
-            $_SESSION['user_name'] = $full_name;
-            $_SESSION['user_role'] = $role;
-            $_SESSION['user_username'] = $username;
-            
-            logActivity($user_id, 'Registration', "User registered successfully");
-            redirect('dashboard.php');
+            redirect('modules/users.php?msg=approved');
         }
     } else {
         redirect('register.php?error=general');
